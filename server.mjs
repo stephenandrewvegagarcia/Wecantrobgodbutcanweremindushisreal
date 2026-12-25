@@ -6,7 +6,11 @@ const HORIZONS_URL = 'https://ssd-api.jpl.nasa.gov/api/horizons.api';
 const HORIZONS_TARGETS = new Set(['301', '499', '599']);
 const ALLOWED_ORIGINS = new Set([
   'http://localhost:5173',
-  'http://127.0.0.1:5173'
+  'http://127.0.0.1:5173',
+  ...(process.env.FRONTEND_ORIGINS || '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
 ]);
 
 function sendJson(response, status, payload) {

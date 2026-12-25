@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from './server.mjs';
+
+const publicOrigin = 'https://dashboard.example.com';
+process.env.FRONTEND_ORIGINS = publicOrigin;
+const { createServer } = await import('./server.mjs');
 
 let server;
 let baseUrl;
@@ -59,4 +62,13 @@ test('Horizons route rejects arbitrary targets without calling the provider', as
   assert.equal(response.status, 400);
   assert.equal(payload.error, 'Unsupported Horizons target');
   assert.equal(requestedUrls.length, callsBefore);
+});
+
+test('configured public frontend origin receives CORS permission', async () => {
+  const response = await fetch(`${baseUrl}/api/health`, {
+    headers: { Origin: publicOrigin }
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('access-control-allow-origin'), publicOrigin);
 });
