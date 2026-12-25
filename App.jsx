@@ -4,6 +4,9 @@ import './App.css';
 const API_BASE =
   import.meta.env?.VITE_API_BASE_URL ||
   (import.meta.env?.DEV ? 'http://localhost:8000' : '');
+const SKYFIELD_API_BASE =
+  import.meta.env?.VITE_SKYFIELD_API_BASE_URL ||
+  (import.meta.env?.DEV ? 'http://localhost:5000' : '');
 
 const HORIZONS_TARGETS = [
   { id: '301', name: 'Moon' },
@@ -18,7 +21,7 @@ const SURVEYS = [
   { id: 'CDS/P/GALEXGR6_7/NUV', name: 'GALEX Ultraviolet' }
 ];
 
-function useLiveData(path, refreshMs = 60_000) {
+function useLiveData(path, refreshMs = 60_000, baseUrl = API_BASE) {
   const [state, setState] = useState({
     data: null,
     error: null,
@@ -39,7 +42,7 @@ function useLiveData(path, refreshMs = 60_000) {
       }));
 
       try {
-        const response = await fetch(`${API_BASE}${path}`, {
+        const response = await fetch(`${baseUrl}${path}`, {
           signal: controller.signal
         });
         if (!response.ok) {
@@ -65,7 +68,58 @@ function useLiveData(path, refreshMs = 60_000) {
       controller?.abort();
       window.clearInterval(intervalId);
     };
-  }, [path, refreshMs]);
+  }, [baseUrl, path, refreshMs]);
+
+  return state;
+}
+
+function useRadioTelemetry() {
+  const [state, setState] = useState({ packet: null, status: 'connecting' });
+
+  useEffect(() => {
+    let active = true;
+    let socket;
+    let reconnectTimer;
+
+    const connect = () => {
+      const wsBase =
+        import.meta.env?.VITE_SKYFIELD_WS_URL ||
+        (SKYFIELD_API_BASE
+          ? SKYFIELD_API_BASE.replace(/^http/, 'ws')
+          : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`);
+      socket = new WebSocket(`${wsBase.replace(/\/$/, '')}/ws/radio`);
+      socket.onopen = () => {
+        if (active) {
+          setState((previous) => ({ ...previous, status: 'connected' }));
+        }
+      };
+      socket.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data);
+          if (active && message.type === 'telemetry_packet') {
+            setState({ packet: message, status: 'connected' });
+          }
+        } catch {
+          if (active) setState((previous) => ({ ...previous, status: 'invalid data' }));
+        }
+      };
+      socket.onerror = () => {
+        if (active) setState((previous) => ({ ...previous, status: 'connection error' }));
+      };
+      socket.onclose = () => {
+        if (!active) return;
+        setState((previous) => ({ ...previous, status: 'reconnecting' }));
+        reconnectTimer = window.setTimeout(connect, 3000);
+      };
+    };
+
+    connect();
+    return () => {
+      active = false;
+      window.clearTimeout(reconnectTimer);
+      socket?.close();
+    };
+  }, []);
 
   return state;
 }
@@ -102,6 +156,12 @@ function App() {
   const [imageDec, setImageDec] = useState(-5.3911);
   const satnogs = useLiveData('/api/satnogs');
   const horizons = useLiveData(`/api/horizons?target=${encodeURIComponent(targetId)}`);
+  const skyfield = useLiveData(
+    `/api/live?ra=${encodeURIComponent(imageRa)}&dec=${encodeURIComponent(imageDec)}`,
+    60_000,
+    SKYFIELD_API_BASE
+  );
+  const telemetry = useRadioTelemetry();
 
   const imageParams = new URLSearchParams({
     hips: surveyId,
@@ -135,6 +195,79 @@ function App() {
       </header>
 
       <section className="dashboard-grid">
+        <article className="panel telemetry-panel">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">Skyfield radio bridge</p>
+              <h2>Live pointing &amp; telemetry</h2>
+            </div>
+            <span
+              className={`tag connection-status ${
+                telemetry.status === 'connected' ? 'is-connected' : ''
+              }`}
+            >
+              WebSocket {telemetry.status}
+            </span>
+          </div>
+          <p className="source-note">
+            Apparent coordinates update from the Flask bridge; pointing uses the
+            observer location configured on the server.
+          </p>
+          {skyfield.error && (
+            <p className="error">Bridge request failed: {skyfield.error}</p>
+          )}
+          {skyfield.data?.pointing?.apparent && (
+            <dl className="telemetry-grid">
+              <div>
+                <dt>Target</dt>
+                <dd>{skyfield.data.pointing.target_id}</dd>
+              </div>
+              <div>
+                <dt>Altitude</dt>
+                <dd>{skyfield.data.pointing.apparent.altitude_deg}°</dd>
+              </div>
+              <div>
+                <dt>Azimuth</dt>
+                <dd>{skyfield.data.pointing.apparent.azimuth_deg}°</dd>
+              </div>
+              <div>
+                <dt>Apparent RA / Dec</dt>
+                <dd>
+                  {skyfield.data.pointing.apparent.ra_hours}h /{' '}
+                  {skyfield.data.pointing.apparent.dec_deg}°
+                </dd>
+              </div>
+              <div>
+                <dt>Above horizon</dt>
+                <dd>
+                  {skyfield.data.pointing.apparent.above_horizon ? 'Yes' : 'No'}
+                </dd>
+              </div>
+              <div>
+                <dt>Recent vetted observations</dt>
+                <dd>{skyfield.data.observation_count ?? 0}</dd>
+              </div>
+              {telemetry.packet && (
+                <>
+                  <div>
+                    <dt>Signal-to-noise</dt>
+                    <dd>{telemetry.packet.snrDb} dB</dd>
+                  </div>
+                  <div>
+                    <dt>Packet</dt>
+                    <dd>{telemetry.packet.packetId}</dd>
+                  </div>
+                </>
+              )}
+            </dl>
+          )}
+          <FeedStatus
+            loading={skyfield.loading}
+            error={null}
+            updatedAt={telemetry.packet?.timestamp || skyfield.data?.timestamp_utc}
+          />
+        </article>
+
         <article className="panel">
           <div className="panel-heading">
             <div>
