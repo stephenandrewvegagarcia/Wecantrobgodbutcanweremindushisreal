@@ -35,6 +35,8 @@ jobs:
           VITE_SKYFIELD_WS_URL: ${{ vars.VITE_SKYFIELD_WS_URL }}
       - name: Set up Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
