@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './App.css';
 
 const API_BASE =
@@ -7,6 +7,10 @@ const API_BASE =
 const SKYFIELD_API_BASE =
   import.meta.env?.VITE_SKYFIELD_API_BASE_URL ||
   (import.meta.env?.DEV ? 'http://localhost:5000' : '');
+const SKYFIELD_WS_BASE =
+  import.meta.env?.VITE_SKYFIELD_WS_URL ||
+  (SKYFIELD_API_BASE ? SKYFIELD_API_BASE.replace(/^http/, 'ws') : '');
+const VISION_API_URL = import.meta.env?.VITE_VISION_API_URL || '';
 
 const HORIZONS_TARGETS = [
   { id: '301', name: 'Moon' },
@@ -77,17 +81,17 @@ function useRadioTelemetry() {
   const [state, setState] = useState({ packet: null, status: 'connecting' });
 
   useEffect(() => {
+    if (!SKYFIELD_WS_BASE) {
+      setState({ packet: null, status: 'not configured' });
+      return undefined;
+    }
+
     let active = true;
     let socket;
     let reconnectTimer;
 
     const connect = () => {
-      const wsBase =
-        import.meta.env?.VITE_SKYFIELD_WS_URL ||
-        (SKYFIELD_API_BASE
-          ? SKYFIELD_API_BASE.replace(/^http/, 'ws')
-          : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`);
-      socket = new WebSocket(`${wsBase.replace(/\/$/, '')}/ws/radio`);
+      socket = new WebSocket(`${SKYFIELD_WS_BASE.replace(/\/$/, '')}/ws/radio`);
       socket.onopen = () => {
         if (active) {
           setState((previous) => ({ ...previous, status: 'connected' }));
@@ -122,6 +126,145 @@ function useRadioTelemetry() {
   }, []);
 
   return state;
+}
+
+function CameraViewer({ targetName }) {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysis, setAnalysis] = useState('');
+  const [error, setError] = useState(null);
+
+  useEffect(
+    () => () => {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+    },
+    []
+  );
+
+  const startCamera = async () => {
+    setError(null);
+    setAnalysis('');
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Camera access requires HTTPS or localhost in a supported browser.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+        audio: false
+      });
+      streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      setCameraOn(true);
+    } catch (cameraError) {
+      setError(cameraError.message || 'Unable to start the camera.');
+    }
+  };
+
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraOn(false);
+  };
+
+  const analyzeFrame = async () => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+      setError('The camera has not produced a usable frame yet.');
+      return;
+    }
+
+    setAnalyzing(true);
+    setError(null);
+    setAnalysis('');
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Unable to capture the camera frame.');
+      context.drawImage(video, 0, 0);
+
+      const response = await fetch(VISION_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image: canvas.toDataURL('image/jpeg', 0.85),
+          target: targetName
+        })
+      });
+      if (!response.ok) {
+        throw new Error(`AI endpoint returned HTTP ${response.status}`);
+      }
+      const payload = await response.json();
+      const result =
+        payload.analysis ?? payload.result ?? payload.description ?? payload.label;
+      if (typeof result !== 'string' || !result.trim()) {
+        throw new Error('AI endpoint response must include a non-empty analysis, result, description, or label.');
+      }
+      setAnalysis(result);
+    } catch (requestError) {
+      setError(requestError.message || 'AI image analysis failed.');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  return (
+    <article className="panel camera-panel">
+      <div className="panel-heading">
+        <div>
+          <p className="eyebrow">Camera + configured AI</p>
+          <h2>AI camera viewing</h2>
+        </div>
+        <span className="tag">{cameraOn ? 'Camera on' : 'Camera off'}</span>
+      </div>
+      <p className="source-note">
+        Start the device camera, then choose Analyze to send one still frame for
+        {` ${targetName} `}analysis. Frames are not uploaded automatically.
+      </p>
+      <video
+        className="camera-preview"
+        ref={videoRef}
+        autoPlay
+        muted
+        playsInline
+        aria-label="Live device camera preview"
+      />
+      <div className="camera-actions">
+        {!cameraOn ? (
+          <button type="button" onClick={startCamera}>
+            Start camera
+          </button>
+        ) : (
+          <button type="button" onClick={stopCamera}>
+            Stop camera
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={analyzeFrame}
+          disabled={!cameraOn || analyzing || !VISION_API_URL}
+        >
+          {analyzing ? 'Analyzing…' : 'Analyze frame'}
+        </button>
+      </div>
+      {!VISION_API_URL && (
+        <p className="source-note">
+          AI analysis is not configured. Set <code>VITE_VISION_API_URL</code> to
+          a compatible endpoint and rebuild the app.
+        </p>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {analysis && (
+        <p className="camera-analysis" aria-live="polite">
+          <strong>AI result:</strong> {analysis}
+        </p>
+      )}
+    </article>
+  );
 }
 
 function UpdatedAt({ value }) {
@@ -397,6 +540,8 @@ function App() {
             Default view is centered on the Orion Nebula.
           </p>
         </article>
+
+        <CameraViewer targetName={selectedTarget?.name || 'selected target'} />
       </section>
     </main>
   );

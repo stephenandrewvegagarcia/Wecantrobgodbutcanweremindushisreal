@@ -185,7 +185,8 @@ a {
 }
 
 select,
-input {
+input,
+button {
   width: 100%;
   min-height: 40px;
   padding: 8px 10px;
@@ -194,6 +195,23 @@ input {
   color: #eef3fb;
   background: #0b1321;
   font: inherit;
+}
+
+button {
+  width: auto;
+  min-width: 140px;
+  border-color: #42669a;
+  background: #142744;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #1b365d;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .ephemeris-result {
@@ -229,6 +247,36 @@ input {
   background: #05080e;
 }
 
+.camera-panel {
+  grid-column: 1 / -1;
+}
+
+.camera-preview {
+  display: block;
+  width: 100%;
+  max-height: 620px;
+  min-height: 240px;
+  object-fit: contain;
+  border: 1px solid #273550;
+  border-radius: 8px;
+  background: #05080e;
+}
+
+.camera-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.camera-analysis {
+  padding: 14px;
+  border: 1px solid #253149;
+  border-radius: 8px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .empty-state {
   padding: 16px;
   border: 1px dashed #35445e;
@@ -242,6 +290,10 @@ input {
   }
 
   .image-panel {
+    grid-column: auto;
+  }
+
+  .camera-panel {
     grid-column: auto;
   }
 

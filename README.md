@@ -48,12 +48,26 @@ variables under **Settings → Secrets and variables → Actions → Variables**
 | `VITE_API_BASE_URL` | Public base URL of the Node service, such as `https://api.example.com` |
 | `VITE_SKYFIELD_API_BASE_URL` | Public base URL of the Flask bridge, such as `https://skyfield.example.com` |
 | `VITE_SKYFIELD_WS_URL` | WebSocket base URL of the Flask bridge, such as `wss://skyfield.example.com` |
+| `VITE_VISION_API_URL` | Optional HTTPS endpoint for camera-frame AI analysis |
 
 Also configure the Node service's `FRONTEND_ORIGINS` environment variable with
 the GitHub Pages origin `https://stephenandrewvegagarcia.github.io` (or the
 origin for your custom domain) so browsers can call its API. The Flask bridge
 currently allows cross-origin requests. Re-run the workflow after setting or
 changing the frontend variables; these values are embedded at build time.
+
+The camera preview requires browser camera permission and HTTPS (localhost is
+also allowed). Camera frames are sent only after the user selects **Analyze
+frame**. The optional vision endpoint must accept a JSON `POST` body containing
+`image` (a JPEG data URL) and `target` (the selected planet name), and return
+JSON with a non-empty string in `analysis`, `result`, `description`, or `label`.
+Configure any private model credentials on that endpoint's server; do not put
+API keys in `VITE_*` variables. If no vision endpoint is configured, camera
+preview remains available but analysis is disabled.
+
+The production workflow builds the React app before deployment. The obsolete
+raw-static deployment workflow was removed to prevent competing Pages
+deployments and avoid publishing the source tree instead of the built app.
 
 ## Data sources
 
